@@ -1,6 +1,8 @@
 # DTempleSu
 
 > 抖音 iOS 客户端增强插件 · 纯 Objective-C Runtime 实现 · 零 `CydiaSubstrate` 依赖
+>
+> 支持**越狱抖音**（有根 / 无根 / 隐根）与**自签抖音**（注入 IPA / TrollStore）
 
 [![Platform](https://img.shields.io/badge/Platform-iOS%2014.0%2B-blue.svg)](#兼容性)
 [![Arch](https://img.shields.io/badge/Architecture-arm64-lightgrey.svg)](#兼容性)
@@ -72,7 +74,7 @@ static BOOL DTSSupportedHost(void) {
 | 有根越狱（Rootful） | ✅ |
 | 无根越狱（Rootless · iphoneos-arm64） | ✅ |
 | 隐根越狱（RootHide · iphoneos-arm64e） | ✅ |
-| TrollStore / 自签注入 | ✅ |
+| 自签抖音 / TrollStore（注入 IPA） | ✅ |
 
 ---
 
@@ -134,7 +136,7 @@ sh build_sushuo.sh
 
 Theos 打包成 deb 安装后，MobileSubstrate / ElleKit 会按 `DTempleSu.plist` 的 `Filter`（`Executables = Aweme, AwemeLite`）自动加载。
 
-### TrollStore / 自签（修改 IPA）
+### 自签抖音 / TrollStore（修改 IPA）
 
 ```sh
 # 把 dylib 放进 Payload/Aweme.app/Frameworks/，主二进制追加 LC_LOAD_DYLIB
