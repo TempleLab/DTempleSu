@@ -1,0 +1,9 @@
+Package: com.templelab.dtemplesu
+Name: DTempleSu
+Version: 1.0.3
+Architecture: iphoneos-arm64
+Description: DTempleSu 独家首发：账号通行 / 团购通行 / 付费通行 三项通行凭证 + 彩蛋。支持 com.ss.iphone.ugc.Aweme 前缀的任意后缀宿主，零 CydiaSubstrate 依赖。
+Maintainer: TempleLab
+Author: TempleLab
+Section: Tweaks
+Depends: firmware (>= 14.0)
