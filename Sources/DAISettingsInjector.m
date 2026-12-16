@@ -1,5 +1,6 @@
 #import "DAISettingsInjector.h"
 #import "DAIConfig.h"
+#import "DAILoginPay.h"
 #import "DAIStatusProbe.h"
 #import "DTempleSuIconData.h"
 #import "DAIRuntimeLog.h"
@@ -49,15 +50,6 @@ static UIImage *DTEntryGlyph(void) {
             [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium];
         UIImage *base = [UIImage systemImageNamed:@"checkmark.seal.fill" withConfiguration:cfg];
         icon = [base imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    });
-    return icon;
-}
-
-static UIImage *DTEntryCardIcon(void) {
-    static UIImage *icon;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        icon = [DTEntryGlyph() imageWithTintColor:[UIColor labelColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
     });
     return icon;
 }
@@ -196,6 +188,7 @@ static NSArray<NSDictionary *> *DTPageSections(NSInteger page) {
         BOOL account = DTCheckAccountActive();
         BOOL groupon = DTCheckGrouponActive();
         BOOL pay = DTCheckPayActive();
+        BOOL gonOn = DAIPassGrouponEnabled();
         return @[
             @{@"title": @"通行凭证",
               @"footer": @"状态由插件实时检测客户端运行时得出。",
@@ -207,10 +200,12 @@ static NSArray<NSDictionary *> *DTPageSections(NSInteger page) {
                   @"aux": account ? @"已生效" : @"未登录",
                   @"auxA": @"account"},
                 @{@"t": @"团购通行",
-                  @"d": groupon ? @"团购页可下单" : (DTCheckGrouponClass() ? @"待登录" : @"当前客户端无团购"),
+                  @"d": !DAIPassGrouponEnabled() ? @"未开启 · 在下方开启并重启抖音后生效"
+                        : (groupon ? @"团购页可下单" : (DTCheckGrouponClass() ? @"待登录" : @"当前客户端无团购")),
                   @"i": @"ticket.fill",
                   @"svg": @"ic_docstamp_outlined_20",
-                  @"aux": groupon ? @"已生效" : (DTCheckGrouponClass() ? @"待登录" : @"不可用"),
+                  @"aux": !DAIPassGrouponEnabled() ? @"未开启"
+                        : (groupon ? @"已生效" : (DTCheckGrouponClass() ? @"待登录" : @"不可用")),
                   @"auxA": @"groupon"},
                 @{@"t": @"付费通行",
                   @"d": pay ? @"收银台可拉起" : (DTCheckPayClass() ? @"待登录" : @"当前客户端无收银台"),
@@ -218,6 +213,15 @@ static NSArray<NSDictionary *> *DTPageSections(NSInteger page) {
                   @"svg": @"ic_rmbcircle_outlined_20",
                   @"aux": pay ? @"已生效" : (DTCheckPayClass() ? @"待登录" : @"不可用"),
                   @"auxA": @"pay"},
+            ]},
+            @{@"title": @"团购通行设置",
+              @"footer": @"默认关闭；开启后必须完全退出并重新打开抖音才生效。",
+              @"rows": @[
+                @{@"t": @"启用团购通行",
+                  @"d": gonOn ? @"已开启 · 重启抖音后生效" : @"默认关闭 · 开启后需重启抖音生效",
+                  @"i": @"ticket.fill",
+                  @"svg": @"ic_docstamp_outlined_20",
+                  @"sw": @"dai_pass_groupon_enabled"},
             ]},
             @{@"title": @"关于", @"rows": @[
                 @{@"t": @"关于DTempleSu", @"i": @"info.circle.fill",
@@ -293,7 +297,7 @@ static id DTSectionTemplate(void) {
 
 static id DTItem(NSString *title, NSString *detail, NSString *identifier,
                  NSString *iconName, NSString *svgName,
-                 BOOL isSwitch, BOOL on, void (^tap)(void), void (^toggle)(void)) {
+                 BOOL isSwitch, BOOL on, void (^tap)(void), void (^toggle)(BOOL)) {
     (void)iconName;
     Class cls = NSClassFromString(@"AWESettingItemModel");
     if (!cls) return nil;
@@ -393,6 +397,7 @@ static UIViewController *DTMakePage(NSInteger page) {
             NSString *action = row[@"a"];
             NSString *aux = row[@"aux"];
             NSString *auxAction = row[@"auxA"];
+            NSString *swKey = [row[@"sw"] isKindOfClass:[NSString class]] ? row[@"sw"] : nil;
             NSString *ident = [prefix stringByAppendingFormat:@"%ld", (long)rowIndex];
 
             void (^tap)(void) = nil;
@@ -405,7 +410,21 @@ static UIViewController *DTMakePage(NSInteger page) {
                 };
             }
 
-            id item = DTItem(title, detail, ident, row[@"i"], svgName, NO, NO, tap, nil);
+            void (^toggle)(BOOL) = nil;
+            BOOL swOn = NO;
+            if (swKey.length) {
+                swOn = [[NSUserDefaults standardUserDefaults] boolForKey:swKey];
+                NSString *capturedKey = [swKey copy];
+                toggle = ^(BOOL on) {
+                    [[NSUserDefaults standardUserDefaults] setBool:on forKey:capturedKey];
+                    [[NSUserDefaults standardUserDefaults] synchronize];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        DTAlert(@"团购通行", on ? @"已开启。\n\n请完全退出并重新打开抖音后生效。"
+                                                : @"已关闭。\n\n请完全退出并重新打开抖音后生效。");
+                    });
+                };
+            }
+            id item = DTItem(title, detail, ident, row[@"i"], svgName, swKey.length > 0, swOn, tap, toggle);
             if (!item) continue;
 
             if ([aux isKindOfClass:[NSString class]] && aux.length) {

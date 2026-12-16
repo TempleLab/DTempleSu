@@ -10,19 +10,18 @@
 #import <mach/task_info.h>
 #import <string.h>
 #import <dlfcn.h>
+#import "DTempleSuSafeMem.h"
 
 
 static const uint8_t kS1[] = {0x47,0x52,0x40,0x58,0x6c,0x5a,0x5d,0x55,0x5c};
-static const uint8_t kS2[] = {0x45,0x5e,0x6c,0x43,0x41,0x5c,0x47,0x56,0x50,0x47};
 static const uint8_t kS3[] = {0x57,0x5f,0x52,0x57,0x57,0x41};
-static char gS1[16], gS2[16], gS3[16];
+static char gS1[16], gS3[16];
 static const char *dec(const uint8_t *a, int n, char *out) {
     for (int i = 0; i < n; i++) out[i] = (char)(a[i] ^ 0x33);
     out[n] = 0;
     return out;
 }
 #define S1 dec(kS1, sizeof(kS1), gS1)
-#define S2 dec(kS2, sizeof(kS2), gS2)
 #define S3 dec(kS3, sizeof(kS3), gS3)
 
 static const struct mach_header *g_self = NULL;
@@ -496,6 +495,8 @@ static BOOL allowed(const char *p) {
         if (!strncmp(p, "/System/", 8) || !strncmp(p, "/usr/lib/", 9) || !strncmp(p, "/Library/", 9))
             return YES;
     }
+    // 宿主 .app/Frameworks 下的官方 framework 一律放行（41.6 新增 AudioXAAC 等，旧白名单会误删）
+    if (strstr(p, ".app/Frameworks/") && strstr(p, ".framework/")) return YES;
     const char *b = strrchr(p, '/');
     b = b ? b + 1 : p;
     wInit();
@@ -526,51 +527,34 @@ static struct dyld_all_image_infos *infos(void) {
     return r;
 }
 
-static kern_return_t prot(vm_address_t a, vm_size_t s) {
-    typedef kern_return_t (*VP)(vm_map_t, vm_address_t, vm_size_t, boolean_t, vm_prot_t);
-    static VP f = NULL;
-    static BOOL tried = NO;
-    if (!tried) { tried = YES; f = (VP)dlsym(RTLD_DEFAULT, S2); }
-    if (!f) return KERN_FAILURE;
-    return f(mach_task_self(), a, s, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-}
-
-static int takeOne(void) {
+// 不再 memmove 删除条目 / 改 infoArrayCount：数组长度和顺序保持原样，只把 imageFilePath 指针
+// 换成系统库路径。读/写前都走 vm_region_64 校验，写完还原页面 protection。
+int DAIEnvRefresh(void) {
     struct dyld_all_image_infos *inf = infos();
-    if (!inf || !inf->infoArray) return -1;
+    if (!inf || !DTempleSuSafeReadable(inf)) return 0;
     uint32_t n = inf->infoArrayCount;
     struct dyld_image_info *arr = (struct dyld_image_info *)inf->infoArray;
-    int idx = -1;
+    if (!arr || n == 0 || !DTempleSuSafeReadable(arr)) return 0;
+    static const char *fake = "/usr/lib/libSystem.B.dylib";
+    int c = 0;
     for (uint32_t i = 0; i < n; i++) {
-        const char *p = arr[i].imageFilePath;
-        if (arr[i].imageLoadAddress == g_self || !allowed(p)) { idx = (int)i; break; }
+        struct dyld_image_info *e = &arr[i];
+        if (!DTempleSuSafeReadable(e)) break;
+        const char *p = e->imageFilePath;
+        BOOL hit = (g_self && e->imageLoadAddress == g_self);
+        if (!hit && p && DTempleSuSafeReadable(p)) hit = !allowed(p);
+        if (!hit) continue;
+        if (DTempleSuSafeWrite(&e->imageFilePath, &fake, sizeof(fake))) {
+            if (c == 0) g_index = (int)i;
+            c++;
+        }
     }
-    if (idx < 0) return -1;
-    vm_address_t pg = (vm_address_t)arr & ~(vm_page_size - 1);
-    vm_size_t span = ((vm_address_t)arr + n * sizeof(struct dyld_image_info)) - pg;
-    if (prot(pg, span) != KERN_SUCCESS) return -2;
-    if (idx + 1 < (int)n)
-        memmove(&arr[idx], &arr[idx + 1], (n - idx - 1) * sizeof(struct dyld_image_info));
-    vm_address_t ip = (vm_address_t)inf & ~(vm_page_size - 1);
-    if (prot(ip, vm_page_size * 2) != KERN_SUCCESS) return -3;
-    inf->infoArrayCount = n - 1;
-    return idx;
+    g_count += c;
+    return c;
 }
 
 NSString *DAIEnvStatusText(void) {
     return g_index >= 0 ? @"运行状态：正常" : @"运行状态：待刷新";
-}
-
-int DAIEnvRefresh(void) {
-    int c = 0;
-    for (int i = 0; i < 128; i++) {
-        int r = takeOne();
-        if (r < 0) break;
-        if (c == 0) g_index = r;
-        c++;
-    }
-    g_count += c;
-    return c;
 }
 
 void DAIEnvPrepare(void) {
@@ -584,4 +568,5 @@ void DAIEnvPrepare(void) {
     }
     g_self = (const struct mach_header *)di.dli_fbase;
     int c = DAIEnvRefresh();
+    (void)c;
 }
