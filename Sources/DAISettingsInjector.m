@@ -53,15 +53,6 @@ static UIImage *DTEntryGlyph(void) {
     return icon;
 }
 
-static UIImage *DTEntryCardIcon(void) {
-    static UIImage *icon;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        icon = [DTEntryGlyph() imageWithTintColor:[UIColor labelColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
-    });
-    return icon;
-}
-
 #pragma mark - navigation
 
 static UITableView *DTFindTable(UIView *view);
@@ -271,6 +262,8 @@ static void DTScanVC(UIViewController *vc, void (^block)(UIViewController *)) {
 }
 
 static id DTSectionTemplate(void) {
+    static id cached = nil;
+    if (cached) return cached;
     Class ours = DTSubclass();
     __block id result = nil;
     for (UIWindow *w in UIApplication.sharedApplication.windows) {
@@ -283,6 +276,7 @@ static id DTSectionTemplate(void) {
             if ([secs isKindOfClass:[NSArray class]] && [(NSArray *)secs count]) result = [(NSArray *)secs firstObject];
         });
     }
+    cached = result;
     return result;
 }
 

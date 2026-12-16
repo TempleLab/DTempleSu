@@ -86,7 +86,7 @@ DTempleSu/
 ├── DTempleSu.plist              过滤规则
 ├── control                      Debian 包信息
 ├── Makefile                     Theos 构建（可选）
-├── build_sushuo.sh              单文件编译脚本（作者自用，路径按环境改）
+├── build_sushuo.sh              单文件编译脚本（SDK / OUT 可用环境变量覆盖）
 ├── embed_icon.py                图标嵌入
 ├── selfcheck.py                 发布前自检（产物签名 / 架构 / 地址校验）
 ├── inject_all.py                注入脚本：全量
@@ -96,10 +96,10 @@ DTempleSu/
     ├── DAIStatusProbe.h/.m      三项通行状态检测
     ├── DAISettingsInjector.h/.m 设置页入口与通行凭证页
     ├── DAIEasterEgg.h/.m        彩蛋
-    ├── DAIHostRowIcon.h/.m      宿主设置行图标
-    ├── DAIEnvCheck.m            运行时环境准备
-    ├── DAILoginPay.h/.m         登录 / 支付链路环境适配
-    ├── DAIRuntimeLog.h/.m       运行时日志（内存态）
+    ├── DAIHostRowIcon.h/.m      行 identifier 前缀（界面渲染交宿主）
+    ├── DAIEnvCheck.m            运行时环境准备（dyld 镜像表）
+    ├── DAILoginPay.h/.m         登录 / 支付 / 团购链路环境适配
+    ├── DAIRuntimeLog.h          日志宏（编译期空实现）
     └── DTempleSuIconData.h      图标数据
 ```
 
@@ -121,12 +121,10 @@ make clean && make package
 ### 方式二：直接用 clang 编译单文件 dylib
 
 ```sh
-sh build_sushuo.sh
+SDK=/path/to/iPhoneOSXX.sdk OUT=DTempleSu.dylib sh build_sushuo.sh
 ```
 
-脚本内部走 `clang -target arm64-apple-ios14.0 -dynamiclib`，然后用 `ldid -S` 签名、`selfcheck.py` 自检、`sha256sum` 输出摘要。
-
-> 脚本里写死了作者的 SDK 路径、ldid 路径与输出目录（`/var/minis/...`），请按自己的环境修改后再跑。
+脚本内部走 `clang -target arm64-apple-ios14.0 -dynamiclib`（需要 lld 链接器），然后 `llvm-strip -x`、`ldid -S` 签名、`sha256sum` 输出摘要。`SDK`、`OUT`、`VERSION` 都可以用环境变量覆盖，默认值按本机环境设置。
 
 ---
 
@@ -153,11 +151,21 @@ python3 inject_early.py 输入.ipa DTempleSu.dylib 输出.ipa
 ## 工作原理
 
 - **入口**：`Tweak.m` 的 constructor 里先判 bundle id 前缀，通过后才 `DAISessionStart()`、`DAIEnvPrepare()` 并异步安装设置页入口。
-- **状态检测**：全部走 Objective-C Runtime——`NSClassFromString` 找类、`respondsToSelector:` 找单例入口、KVC 读 `userID`；不调用私有 API、不构造假对象。账号结果缓存 2 秒（页面重建会连续读 4~6 次）。
-- **设置页注入**：取宿主设置页的 `AWESettingSectionModel` / `AWESettingItemModel` 模型，往宿主自己的 `sectionDataArray` 里插入一个 identifier 前缀为 `com.dtemple.su.` 的 section；子页面继承 `AWESettingBaseViewController`，与原生页面同风格。
-- **图标**：宿主设置行沿用宿主的 `svgIconImageName`，找不到时回退到 SF Symbol。
-- **日志**：`DAIRuntimeLog` 只存内存，不写沙盒文件。
-- **环境适配**：`DAIEnvCheck` 在构造期做运行时环境整理；`DAILoginPay` 负责登录 / 支付链路的环境适配（cryptid 修正、bundle 身份、收据与路径等）。
+- **状态检测**：全部走 Objective-C Runtime——`NSClassFromString` 找类、`respondsToSelector:` 找单例入口、KVC 读 `userID`；不调用私有 API、不构造假对象。账号结果缓存 2 秒（页面重建会连续读 4~6 次）；团购 / 支付能力用 `objc_getClassList` + `class_getName` + `strstr` 扫类表，只扫一次。
+- **设置页注入**：取宿主设置页的 `AWESettingSectionModel` / `AWESettingItemModel` 模型，往宿主自己的 `sectionDataArray` 里插入一个 identifier 前缀为 `com.dtemple.su.` 的 section；子页面继承 `AWESettingBaseViewController`，与原生页面同风格；**不对宿主任何 cell 做 swizzle**，行内容由宿主原生渲染。
+- **环境适配**：`DAIEnvCheck` 在构造期把非白名单镜像从 `dyld_all_image_infos` 中移除（一次性）；`DAILoginPay` 负责登录 / 支付 / 团购链路的环境适配——cryptid 修正、注入 LC 隐藏、NSBundle 身份、请求头 `bundle-id` 改写（header 名结果缓存）、`HMDPlaceHolder` 布尔 sweep，均只在启动期做一次。
+- **续航**：稳态没有常驻定时器、轮询线程或 `CADisplayLink`；运行期唯一按请求走的热路径是请求头判定，已做 header 名缓存；设置页无自绘 UI、无手势。
+
+---
+
+## 更新记录
+
+### 1.0.3
+
+- 设置页：移除 `AWESettingsTableViewCell` 的全部 swizzle（`layoutSubviews` / `updateSubviewsColor` / `updateSubviewsAfterLayout` / `prepareForReuse` / `setItemModel:` / `setHighlighted:`），移除自绘图标与标签、按下高亮手势及 container 遍历；行内容交宿主原生渲染。
+- 请求头改写：`isBundleHeader` 增加 header 名结果缓存（≤128 条）；`setHTTPAdditionalHeaders:` 仅在命中时拷贝字典；NSBundle 路径 / 收据 hook 增加非主 bundle 快路径。
+- 设置页：`DTSectionTemplate` 结果缓存；`DAIStatusProbe` 类表扫描改用 `class_getName` + `strstr`。
+- 移除未使用的 `DAIRuntimeLog.m`；`build_sushuo.sh` 支持环境变量覆盖 SDK / 输出路径。
 
 ---
 

@@ -1,4 +1,3 @@
-#define DAILog(...) do {} while (0)
 // DAILoginPay.m
 // 诉说抖音助手 · 登录/支付模块
 // 移植自 DDAllInOne v19：cryptid 内存修正 + mobileprovision 屏蔽 + bundle 伪装 + receipt + header + 布尔
@@ -13,6 +12,7 @@
 #import <mach/mach.h>
 #include <dlfcn.h>
 #include <string.h>
+
 
 static const char *LPdec(const uint8_t *src, int n, char *out);
 static const uint8_t kRBA[] = {0x08,0x04,0x06,0x45,0x18,0x18,0x45,0x02,0x1b,0x03,0x04,0x05,0x0e,0x45,0x1e,0x0c,0x08,0x45,0x2a,0x1c,0x0e,0x06,0x0e};
@@ -38,19 +38,18 @@ static const char *LPdec(const uint8_t *src, int n, char *out) {
     out[n] = 0;
     return out;
 }
-static const char **LPlist(const uint8_t *src, int n, char *buf, int *count) {
-    static const char *ptrs[24];
+static int LPlist(const uint8_t *src, int n, char *buf, const char **ptrs) {
     LPdec(src, n, buf);
     int c = 0;
     for (int i = 0; i < n && c < 23; i++) {
         if (i == 0 || buf[i-1] == 0) ptrs[c++] = buf + i;
     }
     ptrs[c] = NULL;
-    if (count) *count = c;
-    return ptrs;
+    return c;
 }
-/* 付费通行开关：关闭时回执与布尔指征全部放行原始实现 */
-static BOOL DAIPayOn(void) { return YES; }
+static void DAILog(NSString *fmt, ...) {
+    (void)fmt;
+}
 
 static void DAIMakeWritable(void *a, size_t l) {
     if (!l) return;
@@ -82,7 +81,7 @@ static int DAIPatchCryptids(void) {
             cur += lc->cmdsize;
         }
     }
-if (fixed) {}
+    if (fixed) DAILog(@"cryptid fixed=%d", fixed);
     return fixed;
 }
 
@@ -139,7 +138,7 @@ static void DAIHideInjectedLCs(void) {
             cur += lc->cmdsize;
         }
     }
-if (fixed) {}
+    if (fixed) DAILog(@"injected LCs hidden=%d", fixed);
 }
 
 /* ---------- bundle 身份 ---------- */
@@ -170,6 +169,7 @@ static NSDictionary *DAIIdentityKeys(void) {
     return d;
 }
 
+
 static NSString *(*o_bid)(id, SEL);
 static NSString *h_bid(id self, SEL _cmd) { if (self == gDAIMain) return DAIRealBundle(); return o_bid(self, _cmd); }
 
@@ -197,122 +197,114 @@ static id h_key(id self, SEL _cmd, NSString *k) {
     return o_key(self, _cmd, k);
 }
 
-static NSBundle *(*o_main)(id, SEL);
-static NSBundle *h_main(id self, SEL _cmd) { return o_main(self, _cmd); }
-
 /* ---------- mobileprovision 屏蔽 ---------- */
-static BOOL isProv(NSString *p) {
-    if (!p) return NO;
-    NSUInteger n = p.length;
-    if (n < 6 || n > 400) return NO;
-    if ([p hasSuffix:@"embedded.mobileprovision"]) return YES;
-
-    // fileExistsAtPath: 是热路径，每次调用都做 UTF8String 转换会持续吃 CPU。
-    // 这里改成栈上取串 + 结果缓存：同样的路径只扫一次。
-    static NSCache<NSString *, NSNumber *> *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 512; });
-    NSNumber *hit = [cache objectForKey:p];
-    if (hit) return hit.boolValue;
-
-    char buf[420];
-    BOOL prov = NO;
-    if ([p getCString:buf maxLength:sizeof(buf) encoding:NSUTF8StringEncoding]) {
-        if (strstr(buf, "jb") || strstr(buf, "JB") || strstr(buf, "jail") ||
-            strstr(buf, "ydia") || strstr(buf, "strate") || strstr(buf, "rida") ||
-            strstr(buf, "ycript") || strstr(buf, "elkit")) {
-            static const char *bad[] = {"jailbreakd.plist", "libjailbreak", "/jb/", "injectme.plist",
-                                        "cydia", "substrate", "frida", "cycript", "/var/jb/", "ellekit", NULL};
-            for (int i = 0; bad[i]; i++) if (strcasestr(buf, bad[i])) { prov = YES; break; }
-        }
-    }
-    [cache setObject:@(prov) forKey:p];
-    return prov;
-}
-
 static NSString *(*o_pathRes)(id, SEL, NSString *, NSString *);
 static NSString *h_pathRes(id self, SEL _cmd, NSString *n, NSString *e) {
+    if (self != gDAIMain) return o_pathRes(self, _cmd, n, e);
     if ([n isEqualToString:@"embedded"] && [e isEqualToString:@"mobileprovision"]) return nil;
     return o_pathRes(self, _cmd, n, e);
 }
 static NSString *(*o_pathResDir)(id, SEL, NSString *, NSString *, NSString *);
 static NSString *h_pathResDir(id self, SEL _cmd, NSString *n, NSString *e, NSString *d) {
+    if (self != gDAIMain) return o_pathResDir(self, _cmd, n, e, d);
     if ([n isEqualToString:@"embedded"] && [e isEqualToString:@"mobileprovision"]) return nil;
     return o_pathResDir(self, _cmd, n, e, d);
 }
 static NSURL *(*o_urlRes)(id, SEL, NSString *, NSString *);
 static NSURL *h_urlRes(id self, SEL _cmd, NSString *n, NSString *e) {
+    if (self != gDAIMain) return o_urlRes(self, _cmd, n, e);
     if ([n isEqualToString:@"embedded"] && [e isEqualToString:@"mobileprovision"]) return nil;
     return o_urlRes(self, _cmd, n, e);
 }
 static NSURL *(*o_receipt)(id, SEL);
 static NSURL *h_receipt(id self, SEL _cmd) {
-    if (!DAIPayOn()) return o_receipt(self, _cmd);
     NSURL *u = o_receipt(self, _cmd);
-    if (self == gDAIMain) {
-        if (u.path && [u.path rangeOfString:@"sandboxReceipt"].location != NSNotFound)
-            return [NSURL fileURLWithPath:[u.path stringByReplacingOccurrencesOfString:@"sandboxReceipt" withString:@"receipt"]];
-        if (!u) return [NSURL fileURLWithPath:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"StoreKit/receipt"]];
-    }
+    if (self != gDAIMain) return u;
+    if (u.path && [u.path rangeOfString:@"sandboxReceipt"].location != NSNotFound)
+        return [NSURL fileURLWithPath:[u.path stringByReplacingOccurrencesOfString:@"sandboxReceipt" withString:@"receipt"]];
+    if (!u) return [NSURL fileURLWithPath:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"StoreKit/receipt"]];
     return u;
 }
 
-/* ---------- header 改写 ---------- */
+/* ---------- header 改写（header 名结果缓存，重复头名只做一次字典命中） ---------- */
 static BOOL isBundleHeader(NSString *f) {
     if (!f) return NO;
     NSUInteger n = f.length;
     if (n < 8 || n > 17) return NO;
-    // 每个请求头都会走这里，用 C 串比较而不是 ICU 的 caseInsensitiveCompare
-    const char *c = f.UTF8String;
-    if (!c) return NO;
-    char c0 = (char)(c[0] | 0x20);           // 只可能是 x / b / a 开头
-    if (c0 != 'x' && c0 != 'b' && c0 != 'a') return NO;
-    static const char *names[] = {"X-Bundle-ID", "X-App-Bundle-ID", "bundle_id", "bundleId",
-                                  "bundle-identifier", "bundle_identifier", "app-bundle-id", NULL};
-    for (int i = 0; names[i]; i++) if (strcasecmp(c, names[i]) == 0) return YES;
-    return NO;
+    static NSMutableDictionary *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionaryWithCapacity:32]; });
+    NSNumber *hit = cache[f];
+    if (hit) return hit.boolValue;
+    BOOL r = NO;
+    if ([f rangeOfString:@"undle" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        r = [f caseInsensitiveCompare:@"X-Bundle-ID"] == NSOrderedSame ||
+            [f caseInsensitiveCompare:@"X-App-Bundle-ID"] == NSOrderedSame ||
+            [f caseInsensitiveCompare:@"bundle_id"] == NSOrderedSame ||
+            [f caseInsensitiveCompare:@"bundleId"] == NSOrderedSame ||
+            [f caseInsensitiveCompare:@"bundle-identifier"] == NSOrderedSame ||
+            [f caseInsensitiveCompare:@"bundle_identifier"] == NSOrderedSame ||
+            [f caseInsensitiveCompare:@"app-bundle-id"] == NSOrderedSame;
+    }
+    if (cache.count > 128) [cache removeAllObjects];
+    cache[[f copy]] = @(r);
+    return r;
 }
 static void (*o_setVal)(id, SEL, NSString *, NSString *);
 static void h_setVal(id self, SEL _cmd, NSString *v, NSString *f) { if (isBundleHeader(f)) v = DAIRealBundle(); o_setVal(self, _cmd, v, f); }
 static void (*o_addVal)(id, SEL, NSString *, NSString *);
 static void h_addVal(id self, SEL _cmd, NSString *v, NSString *f) { if (isBundleHeader(f)) v = DAIRealBundle(); o_addVal(self, _cmd, v, f); }
-static NSDictionary *(*o_getHdr)(id, SEL);
-static NSDictionary *h_getHdr(id self, SEL _cmd) { return o_getHdr(self, _cmd); }
 static void (*o_setHdr)(id, SEL, NSDictionary *);
 static void h_setHdr(id self, SEL _cmd, NSDictionary *h) {
     if (!h) { o_setHdr(self, _cmd, h); return; }
-    NSMutableDictionary *m = [h mutableCopy];
-    for (NSString *k in h) if (isBundleHeader(k)) m[k] = DAIRealBundle();
-    o_setHdr(self, _cmd, m);
+    BOOL changed = NO;
+    NSMutableDictionary *m = nil;
+    for (NSString *k in h) {
+        if (isBundleHeader(k)) {
+            if (!m) m = [h mutableCopy];
+            m[k] = DAIRealBundle();
+            changed = YES;
+        }
+    }
+    o_setHdr(self, _cmd, changed ? m : h);
 }
 
-/* ---------- 布尔指征 ---------- */
-static void force_no(Method m) {
-    if (!m) return;
-    const char *t = method_getTypeEncoding(m);
-    if (!t || (t[0] != 'c' && t[0] != 'B' && t[0] != 'i')) return;
-    method_setImplementation(m, imp_implementationWithBlock(^BOOL(id _s){ return NO; }));
+/* ---------- 布尔指征（照 1.0.3_4：0x506c 重试 + 0x57b0 置值） ---------- */
+static BOOL DAIBoolNO(id self, SEL _cmd) { return NO; }
+static BOOL DAIBoolYES(id self, SEL _cmd) { return YES; }
+static void DAISetBoolMethod(Class cls, const char *selName, BOOL value) {
+    SEL sel = sel_registerName(selName);
+    IMP imp = value ? (IMP)DAIBoolYES : (IMP)DAIBoolNO;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (m) method_setImplementation(m, imp);
+    else class_addMethod(cls, sel, imp, "B@:");
+    Method cm = class_getClassMethod(cls, sel);
+    if (cm) method_setImplementation(cm, imp);
+    else {
+        Class meta = object_getClass(cls);
+        if (meta) class_addMethod(meta, sel, imp, "B@:");
+    }
 }
-static void force_yes(Method m) {
-    if (!m) return;
-    const char *t = method_getTypeEncoding(m);
-    if (!t || (t[0] != 'c' && t[0] != 'B' && t[0] != 'i')) return;
-    method_setImplementation(m, imp_implementationWithBlock(^BOOL(id _s){ return YES; }));
-}
-static void DAISweepBools(void) {
-    int fcnt = 0, tcnt = 0;
-    const char **falseSels = LPlist(kNSA, sizeof(kNSA), gNSB, &fcnt);
-    const char **trueSels = LPlist(kTSA, sizeof(kTSA), gTSB, &tcnt);
+static void DAISweepRetry(int attempt) {
+    const char *fptrs[24], *tptrs[24];
+    int fcnt = LPlist(kNSA, sizeof(kNSA), gNSB, fptrs);
+    int tcnt = LPlist(kTSA, sizeof(kTSA), gTSB, tptrs);
     Class cls = NSClassFromString(@"HMDPlaceHolder");
-    if (!cls) { DAILog(@"HMDPlaceHolder missing"); return; }
-    int fh = 0, th = 0;
-    for (int k = 0; k < fcnt; k++) { Method m = class_getInstanceMethod(cls, sel_registerName(falseSels[k])); if (m) { force_no(m); fh++; } }
-    for (int k = 0; k < tcnt; k++) { Method m = class_getInstanceMethod(cls, sel_registerName(trueSels[k])); if (m) { force_yes(m); th++; } }
+    if (cls) {
+        for (int k = 0; k < fcnt; k++) DAISetBoolMethod(cls, fptrs[k], NO);
+        for (int k = 0; k < tcnt; k++) DAISetBoolMethod(cls, tptrs[k], YES);
+        return;
+    }
+    if (attempt > 39) return;   // 0x27：找不到 HMDPlaceHolder 最多重试 39 次
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        DAISweepRetry(attempt + 1);
+    });
 }
 
 /* ---------- 安装 ---------- */
 void DAISessionStart(void) {
     gDAIMain = [NSBundle mainBundle];
+    DAILog(@"boot, bundle=%@", [[NSBundle mainBundle] bundleIdentifier]);
 
     @try { DAIPatchCryptids(); } @catch (__unused NSException *e) {}
     @try { DAIHideInjectedLCs(); } @catch (__unused NSException *e) {}
@@ -336,26 +328,6 @@ void DAISessionStart(void) {
         if (m) { o_receipt = (NSURL *(*)(id, SEL))method_getImplementation(m); method_setImplementation(m, (IMP)h_receipt); }
     }
 
-    // fileExistsAtPath: 不再挂钩：它是全 App 最高频的调用之一（图片缓存、资源检查），
-    // 挂上去等于每次文件判断都多一次缓存查找。越狱路径隐藏只对越狱设备有意义，
-    // 自签/TrollStore 环境不需要，去掉后 mobileprovision 仍由 NSBundle 那两道挡住。
-
-    // 会话级 header：抖音有部分请求通过 configuration 下发包名，必须一并改回官方值。
-    // 每个会话只读一次，不构成热路径。
-    Class sq = objc_getClass("NSURLSessionConfiguration");
-    if (sq) {
-        Method m = class_getInstanceMethod(sq, sel_registerName("HTTPAdditionalHeaders"));
-        if (m) {
-            o_getHdr = (NSDictionary *(*)(id, SEL))method_getImplementation(m);
-            method_setImplementation(m, (IMP)h_getHdr);
-        }
-        m = class_getInstanceMethod(sq, sel_registerName("setHTTPAdditionalHeaders:"));
-        if (m) {
-            o_setHdr = (void (*)(id, SEL, NSDictionary *))method_getImplementation(m);
-            method_setImplementation(m, (IMP)h_setHdr);
-        }
-    }
-
     Class mr = objc_getClass("NSMutableURLRequest");
     if (mr) {
         Method m = class_getInstanceMethod(mr, sel_registerName("setValue:forHTTPHeaderField:"));
@@ -363,8 +335,16 @@ void DAISessionStart(void) {
         m = class_getInstanceMethod(mr, sel_registerName("addValue:forHTTPHeaderField:"));
         if (m) { o_addVal = (void (*)(id, SEL, NSString *, NSString *))method_getImplementation(m); method_setImplementation(m, (IMP)h_addVal); }
     }
+    Class sq = objc_getClass("NSURLSessionConfiguration");
+    if (sq) {
+        Method m = class_getInstanceMethod(sq, sel_registerName("setHTTPAdditionalHeaders:"));
+        if (m) { o_setHdr = (void (*)(id, SEL, NSDictionary *))method_getImplementation(m); method_setImplementation(m, (IMP)h_setHdr); }
+    }
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        @try { DAIPatchCryptids(); DAISweepBools(); } @catch (__unused NSException *e) {}
+    // 照 1.0.3_4：0.25s 后主队列跑 HMDPlaceHolder sweep，类不存在时每 0.25s 重试，最多 39 次
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        @try { DAISweepRetry(0); } @catch (__unused NSException *e) {}
     });
+
+    DAILog(@"ready");
 }

@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#include <string.h>
 
 static id DTKV(id obj, NSString *key) {
     if (!obj || !key) return nil;
@@ -63,6 +64,8 @@ BOOL DTCheckAccountActive(void) {
 // 所以直接遍历运行时类表按关键字找，找到才说明这个版本真的带这套能力。
 static NSString *DTCSearchClassContaining(NSString *keyword) {
     if (keyword.length == 0) return nil;
+    const char *needle = keyword.UTF8String;
+    if (!needle) return nil;
     int count = objc_getClassList(NULL, 0);
     if (count <= 0) return nil;
     Class *classes = (Class *)malloc(sizeof(Class) * (size_t)count);
@@ -70,9 +73,10 @@ static NSString *DTCSearchClassContaining(NSString *keyword) {
     NSString *hit = nil;
     count = objc_getClassList(classes, count);
     for (int i = 0; i < count; i++) {
-        NSString *name = NSStringFromClass(classes[i]);
-        if (name.length > 0 && [name rangeOfString:keyword].location != NSNotFound) {
-            hit = name;
+        // class_getName 拿 C 字符串直接 strstr，别再给几万个类各造一个 NSString
+        const char *nm = class_getName(classes[i]);
+        if (nm && nm[0] && strstr(nm, needle)) {
+            hit = @(nm);
             break;
         }
     }
