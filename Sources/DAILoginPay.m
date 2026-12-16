@@ -306,6 +306,8 @@ void DAISessionStart(void) {
     gDAIMain = [NSBundle mainBundle];
     DAILog(@"boot, bundle=%@", [[NSBundle mainBundle] bundleIdentifier]);
 
+    @try { DAIPatchCryptids(); } @catch (__unused NSException *e) {}
+    @try { DAIHideInjectedLCs(); } @catch (__unused NSException *e) {}
 
     Class nb = objc_getClass("NSBundle");
     if (nb) {
@@ -345,12 +347,4 @@ void DAISessionStart(void) {
     });
 
     DAILog(@"ready");
-}
-
-
-/* 启动完成后（Tweak.m 延迟调用）再改内存里的 cryptid / load command。
-   在 dyld 初始化阶段做这两件事在抖音 41.6 上会和 HMD 线程死锁。 */
-void DAIPostLaunchApply(void) {
-    @try { DAIPatchCryptids(); } @catch (__unused NSException *e) {}
-    @try { DAIHideInjectedLCs(); } @catch (__unused NSException *e) {}
 }

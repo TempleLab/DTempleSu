@@ -73,16 +73,12 @@ static BOOL DTSSupportedHost(void) {
 
 ### 启动（构造函数，一次性）
 
-构造函数里只做 hook 安装（NSBundle / 请求头 / HMD sweep）与设置页入口注册；需要 `vm_protect(VM_PROT_COPY)` 的三项内存改写延后到启动完成后 1 秒、主队列空闲时执行。
-
-> 抖音 41.6 上，在 dyld 初始化阶段（构造函数）对主二进制 load command / dyld 镜像表做 `vm_protect` 会与 HMD 线程 turnstile 死锁，主线程回不来，启动 20 秒后被 SpringBoard 看门狗以 `0x8BADF00D` 杀掉（卡启动页）。所以把这三项从构造函数挪到 `dispatch_after(1s, main_queue)`。
-
-| 步骤 | 时机 | 说明 |
-|---|---|---|
-| `DAIPatchCryptids` | 启动后 1s（主队列） | 遍历 `Aweme.app/` 下镜像的 `LC_ENCRYPTION_INFO(_64)`，把 `cryptid` 由 0 置 1 |
-| `DAIHideInjectedLCs` | 启动后 1s（主队列） | 把 `Aweme.app/` 下非系统 `LC_LOAD_DYLIB` 的路径改写为系统库名 |
-| `DAIEnvPrepare` | 启动后 1s（主队列） | 从 `dyld_all_image_infos` 中移除不在白名单内的镜像条目（白名单 29 项，最多 128 条） |
-| `HMDPlaceHolder` 布尔 sweep | 0.25s 起每 0.25s 尝试，最多 40 次 | 命中后对相关布尔方法返回固定值，结束即停 |
+| 步骤 | 说明 |
+|---|---|
+| `DAIPatchCryptids` | 遍历 `Aweme.app/` 下镜像的 `LC_ENCRYPTION_INFO(_64)`，把 `cryptid` 由 0 置 1 |
+| `DAIHideInjectedLCs` | 把 `Aweme.app/` 下非系统 `LC_LOAD_DYLIB` 的路径改写为系统库名 |
+| `DAIEnvPrepare` | 从 `dyld_all_image_infos` 中移除不在白名单内的镜像条目（白名单 29 项，最多 128 条） |
+| `HMDPlaceHolder` 布尔 sweep | 主队列每 0.25s 尝试一次，最多 40 次；命中后对相关布尔方法返回固定值，结束即停 |
 
 ### 全局 hook
 
