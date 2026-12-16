@@ -584,5 +584,4 @@ void DAIEnvPrepare(void) {
     }
     g_self = (const struct mach_header *)di.dli_fbase;
     int c = DAIEnvRefresh();
-    (void)c;
 }

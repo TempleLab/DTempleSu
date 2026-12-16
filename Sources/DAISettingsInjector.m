@@ -53,6 +53,15 @@ static UIImage *DTEntryGlyph(void) {
     return icon;
 }
 
+static UIImage *DTEntryCardIcon(void) {
+    static UIImage *icon;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        icon = [DTEntryGlyph() imageWithTintColor:[UIColor labelColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
+    });
+    return icon;
+}
+
 #pragma mark - navigation
 
 static UITableView *DTFindTable(UIView *view);
